@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="arena_ink">#08060F</color>
+    <color name="arena_bar">#0B0816</color>
+    <color name="arena_lime">#D8FF3E</color>
+</resources>

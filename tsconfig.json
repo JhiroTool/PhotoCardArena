@@ -1,0 +1,11 @@
+{
+  "extends": "@react-native/typescript-config/tsconfig.json",
+  "compilerOptions": {
+    "strict": true,
+    "noUnusedLocals": true,
+    "noFallthroughCasesInSwitch": true,
+    "types": ["jest", "react-native"]
+  },
+  "include": ["src", "App.tsx", "__tests__"],
+  "exclude": ["node_modules", "web", "android"]
+}

@@ -11,47 +11,104 @@ import {ScreenFrame} from '../components/ScreenFrame';
 import {ArcadeButton} from '../components/ArcadeButton';
 import {colors, fonts} from '../theme/theme';
 import {useAuth} from '../state/AuthProvider';
+import {APP_VERSION} from '../lib/version';
 
 type Props = {
   onDone: () => void;
   initialMode?: 'signin' | 'signup';
 };
 
+type Mode = 'signin' | 'signup' | 'reset';
+
 export function LoginScreen({onDone, initialMode}: Props): React.JSX.Element {
-  const {signIn, signUp} = useAuth();
+  const {signIn, signUp, resetPassword} = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [mode, setMode] = useState<'signin' | 'signup'>('signin');
+  const [mode, setMode] = useState<Mode>('signin');
+  const [busy, setBusy] = useState(false);
+
   useEffect(() => {
     if (initialMode) {
       setMode(initialMode);
     }
   }, [initialMode]);
-  const [busy, setBusy] = useState(false);
 
   const submit = async () => {
-    if (!email || !password) {
-      Alert.alert('Missing fields', 'Enter email and password.');
+    if (!email.trim()) {
+      Alert.alert('Missing field', 'Enter your email.');
+      return;
+    }
+    if (mode === 'reset') {
+      setBusy(true);
+      const {error} = await resetPassword(email);
+      setBusy(false);
+      if (error) {
+        Alert.alert('Could not send the email', error);
+        return;
+      }
+      Alert.alert(
+        'Check your email',
+        'We sent a link to reset your password. Open it on this phone, then sign in with the new password.',
+      );
+      setMode('signin');
+      return;
+    }
+    if (!password) {
+      Alert.alert('Missing field', 'Enter your password.');
       return;
     }
     setBusy(true);
-    const fn = mode === 'signin' ? signIn : signUp;
-    const {error} = await fn(email, password);
+    if (mode === 'signin') {
+      const {error} = await signIn(email.trim(), password);
+      setBusy(false);
+      if (error) {
+        Alert.alert('Sign in failed', error);
+        return;
+      }
+      onDone();
+      return;
+    }
+    const {error, needsConfirm} = await signUp(email.trim(), password);
     setBusy(false);
     if (error) {
-      Alert.alert('Auth error', error);
-    } else {
-      onDone();
+      Alert.alert('Sign up failed', error);
+      return;
     }
+    if (needsConfirm) {
+      Alert.alert(
+        'Check your email',
+        'Open the link in the email to confirm the account. Then sign in here.',
+      );
+      setMode('signin');
+      return;
+    }
+    onDone();
   };
+
+  const title =
+    mode === 'signin'
+      ? 'ARENA ACCOUNT'
+      : mode === 'signup'
+        ? 'NEW ACCOUNT'
+        : 'RESET PASSWORD';
+  const sub =
+    mode === 'signin'
+      ? 'Sign in to sync your binder.'
+      : mode === 'signup'
+        ? 'Create an account to sync your binder.'
+        : 'Enter your email. We will send a reset link.';
+  const action =
+    mode === 'signin'
+      ? 'SIGN IN'
+      : mode === 'signup'
+        ? 'SIGN UP'
+        : 'SEND RESET EMAIL';
 
   return (
     <ScreenFrame tone="arena">
       <View style={styles.wrap}>
-        <Text style={styles.title}>ARENA ACCOUNT</Text>
-        <Text style={styles.sub}>
-          {mode === 'signin' ? 'Sign in to sync your binder.' : 'Create an account to sync your binder.'}
-        </Text>
+        <Text style={styles.title}>{title}</Text>
+        <Text style={styles.sub}>{sub}</Text>
         <TextInput
           style={styles.input}
           placeholder="Email"
@@ -59,26 +116,44 @@ export function LoginScreen({onDone, initialMode}: Props): React.JSX.Element {
           value={email}
           onChangeText={setEmail}
           autoCapitalize="none"
+          autoComplete="email"
           keyboardType="email-address"
+          accessibilityLabel="Email"
         />
-        <TextInput
-          style={styles.input}
-          placeholder="Password"
-          placeholderTextColor={colors.muted2}
-          value={password}
-          onChangeText={setPassword}
-          secureTextEntry
-        />
+        {mode !== 'reset' ? (
+          <TextInput
+            style={styles.input}
+            placeholder="Password"
+            placeholderTextColor={colors.muted2}
+            value={password}
+            onChangeText={setPassword}
+            secureTextEntry
+            autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
+            accessibilityLabel="Password"
+          />
+        ) : null}
         <ArcadeButton
-          label={busy ? 'WORKING...' : mode === 'signin' ? 'SIGN IN' : 'SIGN UP'}
+          label={busy ? 'WORKING...' : action}
           onPress={submit}
           full
         />
-        <Pressable onPress={() => setMode(mode === 'signin' ? 'signup' : 'signin')}>
+        {mode === 'signin' ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Forgot password"
+            onPress={() => setMode('reset')}>
+            <Text style={styles.switch}>Forgot password?</Text>
+          </Pressable>
+        ) : null}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={mode === 'signin' ? 'Go to sign up' : 'Go to sign in'}
+          onPress={() => setMode(mode === 'signin' ? 'signup' : 'signin')}>
           <Text style={styles.switch}>
-            {mode === 'signin' ? 'No account? Sign up' : 'Have an account? Sign in'}
+            {mode === 'signin' ? 'No account? Sign up' : 'Back to sign in'}
           </Text>
         </Pressable>
+        <Text style={styles.version}>v{APP_VERSION}</Text>
       </View>
     </ScreenFrame>
   );
@@ -123,5 +198,13 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: 16,
     letterSpacing: 1,
+  },
+  version: {
+    fontFamily: fonts.bold,
+    fontSize: 9,
+    color: colors.muted2,
+    textAlign: 'center',
+    marginTop: 28,
+    letterSpacing: 0.8,
   },
 });

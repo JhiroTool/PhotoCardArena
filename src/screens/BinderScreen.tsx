@@ -57,6 +57,14 @@ export function BinderScreen({
   }, [tiers]);
 
   const pageCount = Math.max(1, Math.ceil(save.cards.length / 16));
+  const safePage = Math.min(page, pageCount - 1);
+
+  // Keep the page in range when cards are deleted or the account changes.
+  useEffect(() => {
+    if (page > pageCount - 1) {
+      setPage(pageCount - 1);
+    }
+  }, [page, pageCount]);
 
   // Slide and fade the page when the page or view changes.
   useEffect(() => {
@@ -92,7 +100,7 @@ export function BinderScreen({
 
   const goPage = (delta: 1 | -1) => {
     dir.current = delta;
-    setPage(p => Math.max(0, Math.min(pageCount - 1, p + delta)));
+    setPage(Math.max(0, Math.min(pageCount - 1, safePage + delta)));
   };
 
   const confirmDelete = (card: ArenaCard) => {
@@ -237,7 +245,7 @@ export function BinderScreen({
           <View style={styles.binderPage}>
             <Animated.View style={[styles.bookPage, pageStyle]}>
               {Array.from({length: 16}).map((_, i) => {
-                const idx = page * 16 + i;
+                const idx = safePage * 16 + i;
                 const card = save.cards[idx];
                 const slotAnim = slotAnims[i];
                 return (
@@ -258,7 +266,10 @@ export function BinderScreen({
                       },
                     ]}>
                     {card ? (
-                      <Pressable onPress={() => setSelected(card)}>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`${card.name}, power ${card.power}`}
+                        onPress={() => setSelected(card)}>
                         <MiniCard card={card} width={60} />
                       </Pressable>
                     ) : (
@@ -270,13 +281,21 @@ export function BinderScreen({
               })}
             </Animated.View>
             <View style={styles.pageNav}>
-              <Text style={styles.pageNum}>PAGE {page + 1} / {pageCount}</Text>
+              <Text style={styles.pageNum}>PAGE {safePage + 1} / {pageCount}</Text>
               <View style={styles.pageArrows}>
-                <Pressable onPress={() => goPage(-1)} disabled={page === 0}>
-                  <Text style={[styles.pageBtn, page === 0 && styles.pageBtnDisabled]}>◀ PREV</Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Previous binder page"
+                  onPress={() => goPage(-1)}
+                  disabled={safePage === 0}>
+                  <Text style={[styles.pageBtn, safePage === 0 && styles.pageBtnDisabled]}>◀ PREV</Text>
                 </Pressable>
-                <Pressable onPress={() => goPage(1)} disabled={page >= pageCount - 1}>
-                  <Text style={[styles.pageBtn, page >= pageCount - 1 && styles.pageBtnDisabled]}>NEXT ▶</Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Next binder page"
+                  onPress={() => goPage(1)}
+                  disabled={safePage >= pageCount - 1}>
+                  <Text style={[styles.pageBtn, safePage >= pageCount - 1 && styles.pageBtnDisabled]}>NEXT ▶</Text>
                 </Pressable>
               </View>
             </View>
@@ -308,6 +327,8 @@ export function BinderScreen({
                       scaleFrom={0.97}
                       style={styles.rankReveal}>
                       <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`${card.name}, power ${card.power}`}
                         onPress={() => setSelected(card)}
                         style={[styles.rankRow, index === 0 && styles.rankRowTop]}>
                         <Text style={[styles.rankNum, index < 3 && {color: colors.lime}]}>
@@ -357,7 +378,10 @@ export function BinderScreen({
                 <>
                   <View style={styles.sheetHead}>
                     <Text style={styles.sheetTitle}>CARD DETAIL</Text>
-                    <Pressable onPress={() => setSelected(null)}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Close card detail"
+                      onPress={() => setSelected(null)}>
                       <Text style={styles.sheetClose}>CLOSE ✕</Text>
                     </Pressable>
                   </View>

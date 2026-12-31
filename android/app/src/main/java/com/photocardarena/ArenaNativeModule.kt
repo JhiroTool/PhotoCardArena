@@ -108,6 +108,24 @@ class ArenaNativeModule(private val reactContext: ReactApplicationContext) :
     }
 
     @ReactMethod
+    fun readExifTime(path: String, promise: Promise) {
+        try {
+            val exif = ExifInterface(path)
+            val raw = exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
+                ?: exif.getAttribute(ExifInterface.TAG_DATETIME)
+            if (raw == null) {
+                promise.resolve(null)
+                return
+            }
+            val parsed = java.text.SimpleDateFormat("yyyy:MM:dd HH:mm:ss", java.util.Locale.US)
+                .parse(raw)
+            promise.resolve(parsed?.time?.toDouble())
+        } catch (e: Exception) {
+            promise.resolve(null)
+        }
+    }
+
+    @ReactMethod
     fun getDetectorInfo(promise: Promise) {
         val map = Arguments.createMap().apply {
             putString("detector", "ML Kit Image Labeling (bundled model)")

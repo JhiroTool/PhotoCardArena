@@ -1,4 +1,5 @@
 import {supabase} from './supabase';
+import {uploadPhotoArt} from './cloud';
 import type {Combatant, RivalCard} from './battle';
 import type {
   ArenaCard,
@@ -99,26 +100,11 @@ async function roomArt(card: ArenaCard, userId: string): Promise<CardArt> {
   if (card.art.kind !== 'file') {
     return card.art;
   }
-  try {
-    const localPath = card.art.path;
-    const response = await fetch(
-      localPath.startsWith('file://') ? localPath : `file://${localPath}`,
-    );
-    const blob = await response.blob();
-    const storagePath = `${userId}/${card.id}.jpg`;
-    const {error} = await supabase.storage
-      .from('card-art')
-      .upload(storagePath, blob, {upsert: true});
-    if (!error) {
-      const {data} = supabase.storage.from('card-art').getPublicUrl(storagePath);
-      if (data?.publicUrl) {
-        return {kind: 'url', url: data.publicUrl};
-      }
-    }
-  } catch (e) {
-    console.warn('room art upload error', e);
+  const uploaded = await uploadPhotoArt(card, userId);
+  if (uploaded.error) {
+    return {kind: 'art', key: 'portrait'};
   }
-  return {kind: 'art', key: 'portrait'};
+  return uploaded.art;
 }
 
 export function payloadAsCombatant(payload: BattleCardPayload): Combatant {
@@ -180,44 +166,25 @@ export async function joinRoom(
   card: ArenaCard,
 ): Promise<RoomResult> {
   const clean = code.trim().toUpperCase();
-  const {data, error} = await supabase
-    .from('battle_rooms')
-    .select('*')
-    .eq('code', clean)
-    .eq('status', 'waiting')
-    .is('guest_id', null)
-    .maybeSingle();
+  if (!clean) {
+    return {room: null, error: 'Room not found. Check the code.'};
+  }
+  const art = await roomArt(card, userId);
+  // Joining runs in a database function, so a guest cannot read or change
+  // other rooms.
+  const {data, error} = await supabase.rpc('join_battle_room', {
+    p_code: clean,
+    p_guest_name: userName,
+    p_guest_card: cardPayload(card, art),
+  });
   if (error) {
     return {room: null, error: error.message};
   }
-  if (!data) {
+  const row = (Array.isArray(data) ? data[0] : data) as OnlineRoom | null;
+  if (!row) {
     return {room: null, error: 'Room not found. Check the code.'};
   }
-  const room = data as OnlineRoom;
-  if (room.host_id === userId) {
-    return {room: null, error: 'That is your own room. Share the code with a friend.'};
-  }
-  const art = await roomArt(card, userId);
-  const {data: updated, error: updateError} = await supabase
-    .from('battle_rooms')
-    .update({
-      guest_id: userId,
-      guest_name: userName,
-      guest_card: cardPayload(card, art),
-      status: 'ready',
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', room.id)
-    .is('guest_id', null)
-    .select('*')
-    .single();
-  if (updateError || !updated) {
-    return {
-      room: null,
-      error: updateError?.message ?? 'Someone already joined this room.',
-    };
-  }
-  return {room: updated as OnlineRoom, error: null};
+  return {room: row, error: null};
 }
 
 export async function fetchRoom(id: string): Promise<OnlineRoom | null> {
@@ -250,4 +217,13 @@ export async function saveRoomResult(id: string, result: BattleResult): Promise<
 
 export async function cancelRoom(id: string): Promise<void> {
   await supabase.from('battle_rooms').delete().eq('id', id).eq('status', 'waiting');
+}
+
+/** Remove old rooms so the table does not grow forever. */
+export async function cleanupOldRooms(): Promise<void> {
+  try {
+    await supabase.rpc('cleanup_old_battle_rooms');
+  } catch {
+    // Old rooms are harmless when cleanup is not available.
+  }
 }

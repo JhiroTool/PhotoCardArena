@@ -177,6 +177,8 @@ export type ArenaSave = {
   lastPackDate: string | null;
   battles: number;
   seenIntro: boolean;
+  /** Time of the newest XP or streak change. Used for cloud merge. */
+  statsAt: number;
 };
 
 export const EMPTY_SAVE: ArenaSave = {
@@ -191,4 +193,5 @@ export const EMPTY_SAVE: ArenaSave = {
   lastPackDate: null,
   battles: 0,
   seenIntro: false,
+  statsAt: 0,
 };

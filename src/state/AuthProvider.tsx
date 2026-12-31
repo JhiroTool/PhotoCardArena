@@ -7,7 +7,12 @@ type AuthContextValue = {
   user: User | null;
   loading: boolean;
   signIn: (email: string, password: string) => Promise<{error: string | null}>;
-  signUp: (email: string, password: string) => Promise<{error: string | null}>;
+  signUp: (
+    email: string,
+    password: string,
+  ) => Promise<{error: string | null; needsConfirm: boolean}>;
+  resetPassword: (email: string) => Promise<{error: string | null}>;
+  deleteAccount: () => Promise<{error: string | null}>;
   signOut: () => Promise<void>;
 };
 
@@ -42,7 +47,22 @@ export function AuthProvider({children}: {children: React.ReactNode}): React.JSX
   };
 
   const signUp = async (email: string, password: string) => {
-    const {error} = await supabase.auth.signUp({email, password});
+    const {data, error} = await supabase.auth.signUp({email, password});
+    return {
+      error: error?.message ?? null,
+      // When email confirmation is on, there is no session until the user
+      // opens the link in the inbox.
+      needsConfirm: !error && !data.session,
+    };
+  };
+
+  const resetPassword = async (email: string) => {
+    const {error} = await supabase.auth.resetPasswordForEmail(email.trim());
+    return {error: error?.message ?? null};
+  };
+
+  const deleteAccount = async () => {
+    const {error} = await supabase.rpc('delete_own_account');
     return {error: error?.message ?? null};
   };
 
@@ -53,7 +73,16 @@ export function AuthProvider({children}: {children: React.ReactNode}): React.JSX
 
   return (
     <AuthContext.Provider
-      value={{session, user: session?.user ?? null, loading, signIn, signUp, signOut}}>
+      value={{
+        session,
+        user: session?.user ?? null,
+        loading,
+        signIn,
+        signUp,
+        resetPassword,
+        deleteAccount,
+        signOut,
+      }}>
       {children}
     </AuthContext.Provider>
   );

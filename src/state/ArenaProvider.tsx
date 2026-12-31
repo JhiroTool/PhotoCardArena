@@ -16,6 +16,7 @@ import {
 } from '../types';
 import {rankCards, tierGroups} from '../lib/card';
 import {levelForXp, type LevelInfo} from '../lib/scoring';
+import type {CloudStats} from '../lib/stats';
 import {deleteFile, readStore, writeStore} from '../native/arena';
 
 /** Local key for the offline binder. Signed-in accounts use their user id. */
@@ -56,6 +57,8 @@ type Action =
       xp: number;
     }
   | {type: 'markPack'; date: string}
+  | {type: 'mergeDeleted'; items: {id: string; at: number}[]}
+  | {type: 'applyStats'; stats: CloudStats}
   | {type: 'reset'};
 
 function reducer(state: ArenaSave, action: Action): ArenaSave {
@@ -117,6 +120,7 @@ function reducer(state: ArenaSave, action: Action): ArenaSave {
           streak,
           bestStreak: Math.max(state.bestStreak, streak),
           xp: state.xp + action.xp,
+          statsAt: Date.now(),
         };
       }
       if (action.winner === 'rival') {
@@ -126,12 +130,49 @@ function reducer(state: ArenaSave, action: Action): ArenaSave {
           losses: state.losses + 1,
           streak: 0,
           xp: state.xp + action.xp,
+          statsAt: Date.now(),
         };
       }
-      return {...state, battles, xp: state.xp + action.xp};
+      return {
+        ...state,
+        battles,
+        xp: state.xp + action.xp,
+        statsAt: Date.now(),
+      };
     }
     case 'markPack':
-      return {...state, lastPackDate: action.date, seenIntro: true};
+      return {
+        ...state,
+        lastPackDate: action.date,
+        seenIntro: true,
+        statsAt: Date.now(),
+      };
+    case 'mergeDeleted': {
+      const deleted = state.deleted ?? [];
+      const seen = new Set(deleted.map(item => item.id));
+      const added = action.items.filter(item => {
+        if (seen.has(item.id)) {
+          return false;
+        }
+        seen.add(item.id);
+        return true;
+      });
+      return added.length > 0
+        ? {...state, deleted: [...deleted, ...added]}
+        : state;
+    }
+    case 'applyStats':
+      return {
+        ...state,
+        xp: action.stats.xp,
+        wins: action.stats.wins,
+        losses: action.stats.losses,
+        battles: action.stats.battles,
+        streak: action.stats.streak,
+        bestStreak: action.stats.bestStreak,
+        lastPackDate: action.stats.lastPackDate,
+        statsAt: action.stats.at,
+      };
     case 'reset':
       return EMPTY_SAVE;
     default:
@@ -148,8 +189,10 @@ type ArenaContextValue = {
   tiers: Record<Tier, ArenaCard[]>;
   level: LevelInfo;
   addCards: (cards: ArenaCard[]) => void;
-  /** Move cards from the guest binder into the current account binder. */
-  claimGuestCards: () => ArenaCard[];
+  /** Move cards and delete markers from the guest binder into the current account binder. */
+  claimGuestCards: () => {cards: ArenaCard[]; deleted: {id: string; at: number}[]};
+  /** Apply merged cloud progress (XP, streak, pack date). */
+  applyStats: (stats: CloudStats) => void;
   deleteCard: (card: ArenaCard) => Promise<void>;
   recordBattle: (winner: 'player' | 'rival' | 'draw', xp: number, rarity: Rarity) => void;
   markPack: (date: string) => void;
@@ -242,21 +285,36 @@ export function ArenaProvider({
     dispatch({type: 'addCards', cards});
   }, []);
 
-  const claimGuestCards = useCallback((): ArenaCard[] => {
-    const guestSave = savesRef.current[GUEST_KEY];
-    const guestCards = isValidSave(guestSave) ? guestSave.cards : [];
-    if (guestCards.length === 0) {
-      return [];
-    }
-    const owned = new Set(saveRef.current.cards.map(card => card.id));
-    const moved = guestCards.filter(card => !owned.has(card.id));
-    if (moved.length === 0) {
-      return [];
-    }
-    delete savesRef.current[GUEST_KEY];
-    dispatch({type: 'addCards', cards: moved});
-    return moved;
-  }, []);
+  const claimGuestCards = useCallback(
+    (): {cards: ArenaCard[]; deleted: {id: string; at: number}[]} => {
+      const guestSave = savesRef.current[GUEST_KEY];
+      if (!isValidSave(guestSave)) {
+        return {cards: [], deleted: []};
+      }
+      const guestDeleted = Array.isArray(guestSave.deleted)
+        ? guestSave.deleted
+        : [];
+      const dead = new Set<string>();
+      guestDeleted.forEach(item => dead.add(item.id));
+      (saveRef.current.deleted ?? []).forEach(item => dead.add(item.id));
+      const owned = new Set(saveRef.current.cards.map(card => card.id));
+      const moved = guestSave.cards.filter(
+        card => !owned.has(card.id) && !dead.has(card.id),
+      );
+      if (moved.length === 0 && guestDeleted.length === 0) {
+        return {cards: [], deleted: []};
+      }
+      delete savesRef.current[GUEST_KEY];
+      if (guestDeleted.length > 0) {
+        dispatch({type: 'mergeDeleted', items: guestDeleted});
+      }
+      if (moved.length > 0) {
+        dispatch({type: 'addCards', cards: moved});
+      }
+      return {cards: moved, deleted: guestDeleted};
+    },
+    [],
+  );
 
   const deleteCard = useCallback(
     async (card: ArenaCard) => {
@@ -283,7 +341,19 @@ export function ArenaProvider({
     dispatch({type: 'markPack', date});
   }, []);
 
-  const resetArena = useCallback(() => dispatch({type: 'reset'}), []);
+  const applyStats = useCallback((stats: CloudStats) => {
+    dispatch({type: 'applyStats', stats});
+  }, []);
+
+  const resetArena = useCallback(() => {
+    const cards = saveRef.current.cards;
+    dispatch({type: 'reset'});
+    for (const card of cards) {
+      if (card.art.kind === 'file') {
+        deleteFile(card.art.path).catch(() => {});
+      }
+    }
+  }, []);
 
   const nextNumber = useCallback(
     () => save.cards.reduce((max, card) => Math.max(max, card.number), 0) + 1,
@@ -300,6 +370,7 @@ export function ArenaProvider({
       level,
       addCards,
       claimGuestCards,
+      applyStats,
       deleteCard,
       recordBattle,
       markPack,
@@ -315,6 +386,7 @@ export function ArenaProvider({
       level,
       addCards,
       claimGuestCards,
+      applyStats,
       deleteCard,
       recordBattle,
       markPack,

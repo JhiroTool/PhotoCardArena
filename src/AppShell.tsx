@@ -26,10 +26,13 @@ import {
   fetchDeletedCards,
   fetchUserCards,
   markCardDeleted,
+  mergeProfileStats,
   syncCardToCloud,
   type CloudSyncStatus,
 } from './lib/cloud';
-import {analyzeImage, importToCollection} from './native/arena';
+import {analyzeImage, importToCollection, readExifTime} from './native/arena';
+import {mergeStats, sameStats, statsOf} from './lib/stats';
+import {APP_VERSION} from './lib/version';
 import {buildCard} from './lib/card';
 import {hashString} from './lib/naming';
 import {todayKey, buildDailyPack} from './lib/samples';
@@ -189,8 +192,20 @@ export function AppShell({
   initialResult?: ArenaCard | null;
   initialPack?: boolean;
 }): React.JSX.Element {
-  const {save, ready, owner, addCards, claimGuestCards, deleteCard, markPack, nextNumber, ranked} = useArena();
-  const {user, signOut} = useAuth();
+  const {
+    save,
+    ready,
+    owner,
+    addCards,
+    claimGuestCards,
+    applyStats,
+    deleteCard,
+    markPack,
+    nextNumber,
+    ranked,
+    resetArena,
+  } = useArena();
+  const {user, signOut, deleteAccount} = useAuth();
   const [showLogin, setShowLogin] = useState(false);
   const [loginMode, setLoginMode] = useState<'signin' | 'signup'>('signin');
   const [tab, setTab] = useState<Tab>(initialTab);
@@ -284,10 +299,19 @@ export function AppShell({
 
       (async () => {
         try {
+          let capturedAt = takenAt;
+          if (source === 'gallery') {
+            try {
+              const exifAt = await readExifTime(path);
+              if (exifAt) {
+                capturedAt = exifAt;
+              }
+            } catch {
+              // No EXIF date. Use the time the photo was picked.
+            }
+          }
           const storedPath = await importToCollection(path, id);
           const raw = await analyzeImage(storedPath);
-          const capturedAt =
-            source === 'gallery' && raw.exifTime ? raw.capturedAt : takenAt;
           const card = buildCard({
             raw: {...raw, uri: storedPath, capturedAt},
             art: {kind: 'file', path: storedPath},
@@ -374,11 +398,35 @@ export function AppShell({
     try {
       await ensureProfile(currentUser.id, currentUser.email ?? '');
 
-      // Cards from the guest binder (old app version or offline use) belong
-      // to this account. Move them once so they upload too.
+      // Merge account progress (XP, streak, battle record, pack date).
+      const localStats = statsOf(saveRef.current);
+      const statsRes = await mergeProfileStats(localStats);
+      if (statsRes.error) {
+        failures += 1;
+        firstError = firstError ?? statsRes.error;
+      } else if (statsRes.stats) {
+        const nowLocal = statsOf(saveRef.current);
+        const merged = mergeStats(nowLocal, statsRes.stats);
+        if (!sameStats(merged, nowLocal)) {
+          applyStats(merged);
+        }
+        if (!sameStats(merged, statsRes.stats)) {
+          const again = await mergeProfileStats(merged);
+          if (again.error) {
+            failures += 1;
+            firstError = firstError ?? again.error;
+          }
+        }
+      }
+
+      // Cards and delete markers from the guest binder (old app version or
+      // offline use) belong to this account. Move them once.
       let guestCards: ArenaCard[] = [];
+      let guestDeleted: {id: string; at: number}[] = [];
       if (claimedUser.current !== currentUser.id) {
-        guestCards = claimGuestCards();
+        const claimed = claimGuestCards();
+        guestCards = claimed.cards;
+        guestDeleted = claimed.deleted;
         claimedUser.current = currentUser.id;
       }
       const seen = new Set<string>();
@@ -414,7 +462,17 @@ export function AppShell({
       deletedRes.deleted.forEach(item => cloudDeleted.set(item.cardId, item.at));
 
       // Send deletes made on this phone (also when it was offline) to the cloud.
-      const localDeleted = saveRef.current.deleted ?? [];
+      const deletedSeen = new Set<string>();
+      const localDeleted = [
+        ...(saveRef.current.deleted ?? []),
+        ...guestDeleted,
+      ].filter(item => {
+        if (deletedSeen.has(item.id)) {
+          return false;
+        }
+        deletedSeen.add(item.id);
+        return true;
+      });
       for (const item of localDeleted) {
         if (cloudDeleted.has(item.id)) {
           continue;
@@ -490,7 +548,7 @@ export function AppShell({
       syncQueued.current = false;
       void runSyncRef.current();
     }
-  }, [addCards, claimGuestCards, deleteCard, scheduleRetry]);
+  }, [addCards, claimGuestCards, applyStats, deleteCard, scheduleRetry]);
 
   runSyncRef.current = runSync;
 
@@ -558,6 +616,53 @@ export function AppShell({
     [],
   );
 
+  // Push new battle and pack progress to the cloud shortly after it changes.
+  useEffect(() => {
+    if (!user || !ready || owner !== user.id || !save.statsAt) {
+      return undefined;
+    }
+    const userId = user.id;
+    const timer = setTimeout(async () => {
+      if (userRef.current?.id !== userId) {
+        return;
+      }
+      const local = statsOf(saveRef.current);
+      const res = await mergeProfileStats(local);
+      if (userRef.current?.id !== userId || !res.stats) {
+        return;
+      }
+      const nowLocal = statsOf(saveRef.current);
+      const merged = mergeStats(nowLocal, res.stats);
+      if (!sameStats(merged, nowLocal)) {
+        applyStats(merged);
+      }
+    }, 1200);
+    return () => clearTimeout(timer);
+  }, [save.statsAt, user, ready, owner, applyStats]);
+
+  const confirmDeleteAccount = () => {
+    Alert.alert(
+      'Delete account?',
+      'All cards, photos and battle records will be removed from this phone and the cloud. This cannot be undone.',
+      [
+        {text: 'Keep', style: 'cancel'},
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            const res = await deleteAccount();
+            if (res.error) {
+              Alert.alert('Could not delete the account', res.error);
+              return;
+            }
+            resetArena();
+            await signOut();
+          },
+        },
+      ],
+    );
+  };
+
   if (!ready) {
     return <LoadingSplash />;
   }
@@ -598,6 +703,7 @@ export function AppShell({
     <View style={styles.root}>
       <StatusBar barStyle="light-content" backgroundColor={colors.ink} />
       <View style={styles.topBar}>
+        <Text style={styles.versionText}>v{APP_VERSION}</Text>
         {!user ? (
           <>
             <Pressable
@@ -618,11 +724,22 @@ export function AppShell({
             </Pressable>
           </>
         ) : (
-          <Pressable
-            onPress={() => signOut()}
-            style={styles.accountBtn}>
-            <Text style={styles.accountText}>SIGN OUT</Text>
-          </Pressable>
+          <View style={styles.topActions}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Delete account and cloud data"
+              onPress={confirmDeleteAccount}
+              style={styles.accountBtn}>
+              <Text style={styles.accountText}>DELETE ACCOUNT</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Sign out"
+              onPress={() => signOut()}
+              style={styles.accountBtn}>
+              <Text style={styles.accountText}>SIGN OUT</Text>
+            </Pressable>
+          </View>
         )}
       </View>
       <Animated.View
@@ -758,12 +875,23 @@ const styles = StyleSheet.create({
   },
   topBar: {
     flexDirection: 'row',
-    justifyContent: 'flex-end',
+    justifyContent: 'space-between',
     alignItems: 'center',
     gap: 8,
     paddingHorizontal: 12,
     paddingTop: 8,
     paddingBottom: 2,
+  },
+  versionText: {
+    fontFamily: fonts.bold,
+    fontSize: 9,
+    letterSpacing: 0.8,
+    color: colors.muted2,
+  },
+  topActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   accountBtn: {
     backgroundColor: 'rgba(21,16,39,0.9)',

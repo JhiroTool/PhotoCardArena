@@ -31,7 +31,11 @@ import {todayKey} from '../lib/samples';
 import type {ArenaCard} from '../types';
 
 type Props = {
-  onCaptured: (path: string, takenAt: number) => void;
+  onCaptured: (
+    path: string,
+    takenAt: number,
+    source?: 'camera' | 'gallery',
+  ) => void;
   onOpenPack: () => void;
   onOpenBinder: () => void;
   onOpenCard: (card: ArenaCard) => void;
@@ -155,7 +159,7 @@ export function CaptureScreen({
     try {
       const path = await pickImage();
       if (path) {
-        onCaptured(path, Date.now());
+        onCaptured(path, Date.now(), 'gallery');
       }
     } catch {
       setError('Could not open the photo picker.');
@@ -339,6 +343,8 @@ export function CaptureScreen({
 
       <View style={styles.bottomRow}>
         <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Daily pack"
           onPress={onOpenPack}
           style={[styles.packPanel, packReady && styles.packPanelReady]}>
           <Animated.View

@@ -89,6 +89,10 @@ export async function readCardFileBase64(
   return null;
 }
 
+export async function readExifTime(_path: string): Promise<number | null> {
+  return null;
+}
+
 export function hapticTick(): void {}
 
 export async function getDetectorInfo() {

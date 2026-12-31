@@ -12,6 +12,7 @@ type ArenaNativeModule = {
   readAuthSession(): Promise<string | null>;
   writeAuthSession(json: string): Promise<boolean>;
   readCardFileBase64(path: string): Promise<string | null>;
+  readExifTime(path: string): Promise<number | null>;
   saveToGallery(path: string, fileName: string): Promise<string>;
   shareFile(path: string, mime: string, title: string): Promise<boolean>;
   deleteFile(path: string): Promise<boolean>;
@@ -95,6 +96,7 @@ const webFallback: ArenaNativeModule = {
   shareFile: async () => true,
   deleteFile: async () => true,
   readCardFileBase64: async () => null,
+  readExifTime: async () => null,
   hapticTick: () => {},
   getDetectorInfo: async () => ({
     detector: 'ML Kit Image Labeling (bundled)',
@@ -127,6 +129,10 @@ export const writeAuthSession = (json: string): Promise<boolean> =>
 
 export const readCardFileBase64 = (path: string): Promise<string | null> =>
   arena.readCardFileBase64(path);
+
+/** Photo taken time from EXIF, or null when the file has no date tag. */
+export const readExifTime = (path: string): Promise<number | null> =>
+  arena.readExifTime(path);
 
 export const saveToGallery = (path: string, fileName: string): Promise<string> =>
   arena.saveToGallery(path, fileName);

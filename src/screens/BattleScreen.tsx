@@ -32,6 +32,7 @@ import {hapticTick} from '../native/arena';
 import {useAuth} from '../state/AuthProvider';
 import {
   cancelRoom,
+  cleanupOldRooms,
   createRoom,
   fetchRoom,
   isLiveBattleState,
@@ -181,6 +182,13 @@ export function BattleScreen({presetCard, onCapture}: Props): React.JSX.Element 
   const settled = useRef(false);
   const {user} = useAuth();
   const [battleMode, setBattleMode] = useState<'friend' | 'rival'>('friend');
+
+  // Clear out old rooms when the battle hall opens.
+  useEffect(() => {
+    if (user?.id) {
+      void cleanupOldRooms();
+    }
+  }, [user?.id]);
   const [friendPhase, setFriendPhase] = useState<'idle' | 'hosting' | 'joining'>('idle');
   const [room, setRoom] = useState<OnlineRoom | null>(null);
   const [joinCode, setJoinCode] = useState('');

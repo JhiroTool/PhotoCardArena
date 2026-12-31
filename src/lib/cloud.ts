@@ -1,5 +1,6 @@
 import {supabase} from './supabase';
 import {readCardFileBase64} from '../native/arena';
+import {parseCloudStats, type CloudStats} from './stats';
 import type {
   ArenaCard,
   CardArt,
@@ -46,6 +47,20 @@ const SAMPLE_KEY_BY_TYPE: Record<CardType, string> = {
 /** A safe picture for a card when its photo file is not on this phone. */
 export function fallbackArtForType(type: CardType): CardArt {
   return {kind: 'art', key: SAMPLE_KEY_BY_TYPE[type] ?? 'city'};
+}
+
+/** Push local progress and get the merged account progress back. */
+export async function mergeProfileStats(
+  stats: CloudStats,
+): Promise<{stats: CloudStats | null; error?: string}> {
+  const {data, error} = await supabase.rpc('merge_profile_stats', {
+    p_stats: stats,
+  });
+  if (error) {
+    return {stats: null, error: error.message};
+  }
+  const parsed = parseCloudStats(data);
+  return parsed ? {stats: parsed} : {stats: null, error: 'Bad stats response.'};
 }
 
 export async function ensureProfile(userId: string, email: string): Promise<void> {
@@ -134,7 +149,7 @@ function base64ToBytes(input: string): Uint8Array {
  * Read the photo bytes and upload them to the card-art bucket.
  * Android cannot fetch file:// URLs, so the native module reads the file.
  */
-async function uploadPhotoArt(
+export async function uploadPhotoArt(
   card: ArenaCard,
   userId: string,
 ): Promise<{art: CardArt; error?: string}> {

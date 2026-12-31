@@ -153,7 +153,11 @@ export function DailyPackModal({
         />
         <View style={styles.topRow}>
           <Text style={styles.kicker}>DAILY PACK · 3 CARDS</Text>
-          <Pressable onPress={onClose} hitSlop={12}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Close daily pack"
+            onPress={onClose}
+            hitSlop={12}>
             <Text style={styles.close}>✕</Text>
           </Pressable>
         </View>
@@ -297,7 +301,11 @@ export function DailyPackModal({
               claim them.
             </Text>
             <ArcadeButton label="Add to binder" onPress={onClaim} full />
-            <Pressable onPress={onClose} style={styles.laterBtn}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Hold the pack for later"
+              onPress={onClose}
+              style={styles.laterBtn}>
               <Text style={styles.laterText}>Hold them for later</Text>
             </Pressable>
           </Animated.View>
